@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import { ProductList } from "@/components/product-list";
-import { AddProductSheet } from "@/components/add-product-sheet";
+import { AddProductButton } from "@/components/add-product-button";
 import {
   getAllProducts,
   getAllCategories,
@@ -27,10 +27,14 @@ export default async function Home() {
       </header>
 
       <Suspense>
-        <ProductList products={products} />
+        <ProductList
+          products={products}
+          categories={categories}
+          stores={stores}
+        />
       </Suspense>
 
-      <AddProductSheet categories={categories} stores={stores} />
+      <AddProductButton categories={categories} stores={stores} />
       <Toaster position="top-center" />
     </main>
   );

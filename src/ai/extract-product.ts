@@ -1,46 +1,74 @@
 import { generateObject } from "ai";
 import { z } from "zod";
 
-export const ExtractedProductSchema = z.object({
+const ExtractedItemSchema = z.object({
   name: z
     .string()
     .nullable()
-    .describe("Product name (without brand, e.g. 'Soft Pinch Liquid Blush')"),
+    .describe(
+      "Product name without brand prefix (e.g. 'Soft Pinch Liquid Blush')"
+    ),
   brand: z
     .string()
     .nullable()
-    .describe("Brand or maker name (e.g. 'Rare Beauty', 'Sephora Collection')"),
+    .describe("Brand or maker name (e.g. 'Rare Beauty', 'CAKES')"),
   priceUsd: z
     .number()
     .nullable()
     .describe(
-      "Numeric price in USD. Ignore strikethrough/original prices, use the current/sale price."
+      "Numeric price in USD for this single line item. Use the discounted price if a strikethrough original is visible, never the strikethrough."
     ),
   suggestedCategory: z
     .string()
     .nullable()
     .describe(
-      "Exact name of the best matching category from the provided list. Null if none fit well."
+      "Exact name of the best matching category from the provided list, or null."
+    ),
+  notes: z
+    .string()
+    .nullable()
+    .describe(
+      "Color, shade, size, variant, kit type, or any per-item detail worth remembering."
+    ),
+});
+
+export const ExtractedScreenshotSchema = z.object({
+  kind: z
+    .enum(["single", "order", "list"])
+    .describe(
+      "Classify the screenshot:\n" +
+        "- 'single': a single product detail page (one big image, one title, one price). Return 1 item.\n" +
+        "- 'order': a checkout/cart/order summary from ONE seller with multiple line items (each with name + price, often a total at bottom). Return 1 item per visible line.\n" +
+        "- 'list': a plain text list / todo / wishlist / iPhone Notes checklist of things to buy, with no seller and usually no prices. Return 1 item per list entry."
     ),
   suggestedStore: z
     .string()
     .nullable()
     .describe(
-      "Where this is sold: the store/site name (e.g. Sephora, Amazon, the brand's own site). Pick from the provided list if it matches, otherwise extract the actual seller."
+      "Where this is sold: store or site name. Pick from the provided list if it matches, otherwise extract the actual seller. Null for 'list' kind (no seller visible)."
     ),
   productUrl: z
     .string()
     .nullable()
-    .describe("URL of the product page if visible anywhere in the screenshot."),
-  notes: z
+    .describe(
+      "URL of the product page or order page if visible anywhere in the screenshot."
+    ),
+  shippingEta: z
     .string()
     .nullable()
     .describe(
-      "Color, shade, size, variant, or any other detail worth remembering."
+      "Shipping/delivery time as it appears, e.g. '5-7 business days', 'Free 2-day shipping', 'Faster Shipping 3-5 business days'. Null if not visible."
+    ),
+  items: z
+    .array(ExtractedItemSchema)
+    .min(1)
+    .describe(
+      "Always at least one entry. For 'single' return 1 item with the main product. For 'order' return one entry per line item visible (do not collapse duplicates by quantity). For 'list' return one entry per text line / checkbox, trimming bullets and checkboxes — the name is the user's free-text description (often vague, may end in '?', may include a brand or not)."
     ),
 });
 
-export type ExtractedProduct = z.infer<typeof ExtractedProductSchema>;
+export type ExtractedScreenshot = z.infer<typeof ExtractedScreenshotSchema>;
+export type ExtractedItem = z.infer<typeof ExtractedItemSchema>;
 
 interface ExtractInput {
   imageDataUrl: string;
@@ -52,10 +80,10 @@ export async function extractProductFromScreenshot({
   imageDataUrl,
   categoryNames,
   storeNames,
-}: ExtractInput): Promise<ExtractedProduct> {
+}: ExtractInput): Promise<ExtractedScreenshot> {
   const result = await generateObject({
     model: "anthropic/claude-haiku-4.5",
-    schema: ExtractedProductSchema,
+    schema: ExtractedScreenshotSchema,
     messages: [
       {
         role: "user",
@@ -64,12 +92,14 @@ export async function extractProductFromScreenshot({
             type: "text",
             text:
               "You are helping Lara build a shopping list for her trip to the US. " +
-              "She's sending you a screenshot of a product she wants to buy. " +
-              "Extract the fields. Be precise — only fill a field if you're confident; " +
-              "leave it null otherwise.\n\n" +
+              "She's sending you a screenshot. Classify it into `kind`:\n\n" +
+              "  • `single` — a single product page (one big image, one title, one price)\n" +
+              "  • `order` — a checkout/cart from ONE seller with multiple priced line items\n" +
+              "  • `list` — a plain text wishlist/todo (e.g. iPhone Notes) with checkbox or bullet entries, no seller, usually no prices\n\n" +
+              "Return at least one entry in `items` regardless of kind. For 'list', each text line / checkbox becomes its own item — keep the original wording even if vague (e.g. 'color science spf foundation?', 'Geles', 'Respuestos Gillette').\n\n" +
+              "Be precise — only fill fields when confident, leave null otherwise. Do not convert currencies — if the price isn't visibly in USD, leave priceUsd null.\n\n" +
               `Categories available: ${categoryNames.join(", ")}\n` +
-              `Stores commonly used: ${storeNames.join(", ")}\n\n` +
-              "If the screenshot shows a price in another currency, do NOT convert — leave priceUsd null.",
+              `Stores commonly used: ${storeNames.join(", ")}`,
           },
           { type: "image", image: imageDataUrl },
         ],

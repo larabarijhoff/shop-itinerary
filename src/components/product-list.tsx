@@ -5,13 +5,30 @@ import { format, parseISO } from "date-fns";
 import { es } from "date-fns/locale";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Separator } from "@/components/ui/separator";
-import { ProductCard, type ProductWithRelations } from "@/components/product-card";
+import {
+  ProductCard,
+  type ProductWithRelations,
+} from "@/components/product-card";
+
+interface Category {
+  id: number;
+  name: string;
+  emoji: string | null;
+}
+interface Store {
+  id: number;
+  name: string;
+}
 
 interface Props {
   products: ProductWithRelations[];
+  categories: Category[];
+  stores: Store[];
 }
 
-export function ProductList({ products }: Props) {
+const ORDERS_GROUP = "📦 Pedidos";
+
+export function ProductList({ products, categories, stores }: Props) {
   const [view, setView] = useState<"all" | "category" | "store" | "timeline">(
     "all"
   );
@@ -20,7 +37,10 @@ export function ProductList({ products }: Props) {
     const byCategory = new Map<string, ProductWithRelations[]>();
     const byStore = new Map<string, ProductWithRelations[]>();
     for (const p of products) {
-      const catKey = p.category
+      const isOrder = (p.children?.length ?? 0) > 0;
+      const catKey = isOrder
+        ? ORDERS_GROUP
+        : p.category
         ? `${p.category.emoji ?? ""} ${p.category.name}`
         : "sin categoría";
       const storeKey = p.store?.name ?? "sin tienda";
@@ -29,13 +49,29 @@ export function ProductList({ products }: Props) {
       if (!byStore.has(storeKey)) byStore.set(storeKey, []);
       byStore.get(storeKey)!.push(p);
     }
-    return { byCategory, byStore };
+    // Surface orders group first when present.
+    const sortedCats = Array.from(byCategory.entries()).sort(([a], [b]) => {
+      if (a === ORDERS_GROUP) return -1;
+      if (b === ORDERS_GROUP) return 1;
+      return a.localeCompare(b);
+    });
+    return {
+      byCategory: sortedCats,
+      byStore: Array.from(byStore.entries()).sort(([a], [b]) =>
+        a.localeCompare(b)
+      ),
+    };
   }, [products]);
 
   const timelineGroups = useMemo(() => {
-    const withDates = products.filter(
-      (p) => p.orderByDate && !p.purchased
-    );
+    const withDates = products.filter((p) => {
+      if (!p.orderByDate) return false;
+      const isOrder = (p.children?.length ?? 0) > 0;
+      if (isOrder) {
+        return p.children!.some((c) => !c.purchased);
+      }
+      return !p.purchased;
+    });
     const map = new Map<string, ProductWithRelations[]>();
     for (const p of withDates) {
       const key = p.orderByDate!;
@@ -64,21 +100,21 @@ export function ProductList({ products }: Props) {
       </TabsList>
 
       <TabsContent value="all" className="mt-4">
-        <Grid items={products} />
+        <Grid items={products} categories={categories} stores={stores} />
       </TabsContent>
 
       <TabsContent value="category" className="mt-4 space-y-6">
-        {Array.from(grouped.byCategory.entries()).map(([key, items]) => (
+        {grouped.byCategory.map(([key, items]) => (
           <Section key={key} title={key} count={items.length}>
-            <Grid items={items} />
+            <Grid items={items} categories={categories} stores={stores} />
           </Section>
         ))}
       </TabsContent>
 
       <TabsContent value="store" className="mt-4 space-y-6">
-        {Array.from(grouped.byStore.entries()).map(([key, items]) => (
+        {grouped.byStore.map(([key, items]) => (
           <Section key={key} title={key} count={items.length}>
-            <Grid items={items} />
+            <Grid items={items} categories={categories} stores={stores} />
           </Section>
         ))}
       </TabsContent>
@@ -93,10 +129,12 @@ export function ProductList({ products }: Props) {
           timelineGroups.map(([dateStr, items]) => (
             <Section
               key={dateStr}
-              title={format(parseISO(dateStr), "EEEE d 'de' MMMM", { locale: es })}
+              title={format(parseISO(dateStr), "EEEE d 'de' MMMM", {
+                locale: es,
+              })}
               count={items.length}
             >
-              <Grid items={items} />
+              <Grid items={items} categories={categories} stores={stores} />
             </Section>
           ))
         )}
@@ -126,11 +164,24 @@ function Section({
   );
 }
 
-function Grid({ items }: { items: ProductWithRelations[] }) {
+function Grid({
+  items,
+  categories,
+  stores,
+}: {
+  items: ProductWithRelations[];
+  categories: Category[];
+  stores: Store[];
+}) {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
       {items.map((p) => (
-        <ProductCard key={p.id} product={p} />
+        <ProductCard
+          key={p.id}
+          product={p}
+          categories={categories}
+          stores={stores}
+        />
       ))}
     </div>
   );

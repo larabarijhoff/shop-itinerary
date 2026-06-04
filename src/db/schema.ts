@@ -8,6 +8,7 @@ import {
   date,
   timestamp,
   pgEnum,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 
@@ -37,6 +38,9 @@ export const stores = pgTable("stores", {
 
 export const products = pgTable("products", {
   id: serial("id").primaryKey(),
+  parentId: integer("parent_id").references((): AnyPgColumn => products.id, {
+    onDelete: "cascade",
+  }),
   name: text("name").notNull(),
   priceUsd: numeric("price_usd", { precision: 10, scale: 2 }),
   notes: text("notes"),
@@ -49,6 +53,7 @@ export const products = pgTable("products", {
     onDelete: "set null",
   }),
   orderByDate: date("order_by_date"),
+  shippingEta: text("shipping_eta"),
   priority: priorityEnum("priority").default("normal").notNull(),
   destination: destinationEnum("destination").default("either").notNull(),
   forWhom: text("for_whom"),
@@ -62,7 +67,7 @@ export const products = pgTable("products", {
     .notNull(),
 });
 
-export const productsRelations = relations(products, ({ one }) => ({
+export const productsRelations = relations(products, ({ one, many }) => ({
   category: one(categories, {
     fields: [products.categoryId],
     references: [categories.id],
@@ -70,6 +75,14 @@ export const productsRelations = relations(products, ({ one }) => ({
   store: one(stores, {
     fields: [products.storeId],
     references: [stores.id],
+  }),
+  parent: one(products, {
+    fields: [products.parentId],
+    references: [products.id],
+    relationName: "parentChildren",
+  }),
+  children: many(products, {
+    relationName: "parentChildren",
   }),
 }));
 

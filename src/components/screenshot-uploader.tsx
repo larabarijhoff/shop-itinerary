@@ -5,14 +5,21 @@ import { useCallback, useRef, useState } from "react";
 import { Upload, Loader2, X, ImageIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { extractFromScreenshot } from "@/app/actions";
-import type { ExtractedProduct } from "@/ai/extract-product";
+import type {
+  ExtractedScreenshot,
+  ExtractedItem,
+} from "@/ai/extract-product";
 import { cn } from "@/lib/utils";
+
+export interface ExtractedItemWithMatch extends ExtractedItem {
+  matchedCategoryId: number | null;
+}
 
 export interface ExtractionResult {
   screenshotUrl: string;
-  extracted: ExtractedProduct;
-  matchedCategoryId: number | null;
+  extracted: ExtractedScreenshot;
   matchedStoreId: number | null;
+  itemsWithMatches: ExtractedItemWithMatch[];
 }
 
 interface Props {

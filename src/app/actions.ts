@@ -2,55 +2,312 @@
 
 import { revalidatePath } from "next/cache";
 import { put } from "@vercel/blob";
-import { eq } from "drizzle-orm";
+import { eq, sql, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { products, categories, stores } from "@/db/schema";
 import { extractProductFromScreenshot } from "@/ai/extract-product";
 
-const CreateProductSchema = z.object({
+// ----- Shared helpers -----------------------------------------------------
+
+async function resolveStoreId(input: {
+  storeId?: number | null;
+  storeName?: string | null;
+}): Promise<number | null> {
+  if (input.storeId) return input.storeId;
+  const name = input.storeName?.trim();
+  if (!name) return null;
+  const db = getDb();
+  const existing = await db
+    .select()
+    .from(stores)
+    .where(sql`lower(${stores.name}) = lower(${name})`)
+    .limit(1);
+  if (existing.length > 0) return existing[0].id;
+  const [created] = await db
+    .insert(stores)
+    .values({ name, isOnline: false })
+    .returning();
+  return created.id;
+}
+
+// ----- Schemas ------------------------------------------------------------
+
+const NullableNumberFromString = z
+  .union([z.string(), z.number(), z.null()])
+  .transform((v) => (v === null || v === "" ? null : Number(v)))
+  .refine((v) => v === null || (!Number.isNaN(v) && v >= 0));
+
+const NullableIdFromString = z
+  .union([z.string(), z.number(), z.null()])
+  .transform((v) => (v === null || v === "" ? null : Number(v)));
+
+const ItemInputSchema = z.object({
   name: z.string().min(1),
-  priceUsd: z
-    .union([z.string(), z.number(), z.null()])
-    .transform((v) => (v === null || v === "" ? null : Number(v)))
-    .refine((v) => v === null || (!Number.isNaN(v) && v >= 0)),
+  priceUsd: NullableNumberFromString,
   notes: z.string().nullable().optional(),
-  screenshotUrl: z.string().url().nullable().optional(),
-  productUrl: z.string().url().nullable().optional().or(z.literal("")),
-  categoryId: z
-    .union([z.string(), z.number(), z.null()])
-    .transform((v) => (v === null || v === "" ? null : Number(v))),
-  storeId: z
-    .union([z.string(), z.number(), z.null()])
-    .transform((v) => (v === null || v === "" ? null : Number(v))),
-  orderByDate: z.string().nullable().optional(),
-  priority: z.enum(["urgent", "normal", "low"]).default("normal"),
-  destination: z.enum(["davis", "sf", "either"]).default("either"),
+  categoryId: NullableIdFromString,
   forWhom: z.string().nullable().optional(),
 });
 
-export async function createProduct(input: unknown) {
-  const parsed = CreateProductSchema.parse(input);
+const SharedFieldsSchema = z.object({
+  storeId: NullableIdFromString.optional(),
+  storeName: z.string().nullable().optional(),
+  screenshotUrl: z.string().url().nullable().optional(),
+  productUrl: z.string().url().nullable().optional().or(z.literal("")),
+  orderByDate: z.string().nullable().optional(),
+  shippingEta: z.string().nullable().optional(),
+  destination: z.enum(["davis", "sf", "either"]).default("either"),
+  priority: z.enum(["urgent", "normal", "low"]).default("normal"),
+  forWhom: z.string().nullable().optional(),
+});
+
+/**
+ * If items.length === 1 → single product row (item fields merged with shared)
+ * If items.length > 1 && !separate → parent row + N children (an "order")
+ * If items.length > 1 && separate → N independent single products, all sharing the same shared fields as defaults
+ */
+const SaveProductInputSchema = SharedFieldsSchema.extend({
+  parentName: z.string().nullable().optional(),
+  items: z.array(ItemInputSchema).min(1),
+  separate: z.boolean().default(false),
+});
+
+const UpdateProductInputSchema = SaveProductInputSchema.extend({
+  id: z.number().int().positive(),
+});
+
+type SharedFields = z.infer<typeof SharedFieldsSchema>;
+type ItemInput = z.infer<typeof ItemInputSchema>;
+
+// ----- Create / Update ----------------------------------------------------
+
+function priceToString(v: number | null) {
+  return v?.toString() ?? null;
+}
+
+async function insertParentAndChildren({
+  shared,
+  parentName,
+  items,
+  resolvedStoreId,
+}: {
+  shared: SharedFields;
+  parentName: string | null;
+  items: ItemInput[];
+  resolvedStoreId: number | null;
+}) {
   const db = getDb();
-  const [row] = await db
+  const finalParentName =
+    parentName?.trim() ||
+    (items.length === 1
+      ? items[0].name
+      : `${items[0].name} +${items.length - 1}`);
+
+  const [parent] = await db
     .insert(products)
     .values({
-      name: parsed.name,
-      priceUsd: parsed.priceUsd?.toString() ?? null,
-      notes: parsed.notes ?? null,
-      screenshotUrl: parsed.screenshotUrl ?? null,
-      productUrl: parsed.productUrl || null,
-      categoryId: parsed.categoryId,
-      storeId: parsed.storeId,
-      orderByDate: parsed.orderByDate || null,
-      priority: parsed.priority,
-      destination: parsed.destination,
-      forWhom: parsed.forWhom ?? null,
+      name: finalParentName,
+      priceUsd: null,
+      screenshotUrl: shared.screenshotUrl ?? null,
+      productUrl: shared.productUrl || null,
+      storeId: resolvedStoreId,
+      orderByDate: shared.orderByDate || null,
+      shippingEta: shared.shippingEta ?? null,
+      destination: shared.destination,
+      priority: shared.priority,
+      forWhom: shared.forWhom ?? null,
     })
     .returning();
-  revalidatePath("/");
-  return row;
+
+  await db.insert(products).values(
+    items.map((it) => ({
+      parentId: parent.id,
+      name: it.name,
+      priceUsd: priceToString(it.priceUsd),
+      notes: it.notes ?? null,
+      categoryId: it.categoryId,
+      forWhom: it.forWhom ?? shared.forWhom ?? null,
+      // Children don't carry shared visual fields — they read from parent at render.
+      destination: shared.destination,
+      priority: shared.priority,
+    }))
+  );
+
+  return parent;
 }
+
+function buildSingleProductRow({
+  it,
+  shared,
+  resolvedStoreId,
+}: {
+  it: ItemInput;
+  shared: SharedFields;
+  resolvedStoreId: number | null;
+}) {
+  return {
+    name: it.name,
+    priceUsd: priceToString(it.priceUsd),
+    notes: it.notes ?? null,
+    categoryId: it.categoryId,
+    screenshotUrl: shared.screenshotUrl ?? null,
+    productUrl: shared.productUrl || null,
+    storeId: resolvedStoreId,
+    orderByDate: shared.orderByDate || null,
+    shippingEta: shared.shippingEta ?? null,
+    destination: shared.destination,
+    priority: shared.priority,
+    forWhom: it.forWhom ?? shared.forWhom ?? null,
+  };
+}
+
+export async function createProduct(input: unknown) {
+  const parsed = SaveProductInputSchema.parse(input);
+  const db = getDb();
+  const resolvedStoreId = await resolveStoreId({
+    storeId: parsed.storeId ?? null,
+    storeName: parsed.storeName ?? null,
+  });
+
+  // 1 item → single product
+  if (parsed.items.length === 1) {
+    const [row] = await db
+      .insert(products)
+      .values(
+        buildSingleProductRow({
+          it: parsed.items[0],
+          shared: parsed,
+          resolvedStoreId,
+        })
+      )
+      .returning();
+    revalidatePath("/");
+    return row;
+  }
+
+  // N items + separate → N independent products sharing the same shared fields
+  if (parsed.separate) {
+    const rows = await db
+      .insert(products)
+      .values(
+        parsed.items.map((it) =>
+          buildSingleProductRow({ it, shared: parsed, resolvedStoreId })
+        )
+      )
+      .returning();
+    revalidatePath("/");
+    return rows;
+  }
+
+  // N items + !separate → parent + children order
+  const parent = await insertParentAndChildren({
+    shared: parsed,
+    parentName: parsed.parentName ?? null,
+    items: parsed.items,
+    resolvedStoreId,
+  });
+  revalidatePath("/");
+  return parent;
+}
+
+export async function updateProduct(input: unknown) {
+  const parsed = UpdateProductInputSchema.parse(input);
+  const db = getDb();
+
+  const existing = await db
+    .select({ id: products.id, parentId: products.parentId })
+    .from(products)
+    .where(eq(products.id, parsed.id))
+    .limit(1);
+  if (existing.length === 0) {
+    throw new Error("Producto no encontrado");
+  }
+  if (existing[0].parentId !== null) {
+    throw new Error(
+      "No se puede editar un sub-item directamente; editá la order padre"
+    );
+  }
+
+  const resolvedStoreId = await resolveStoreId({
+    storeId: parsed.storeId ?? null,
+    storeName: parsed.storeName ?? null,
+  });
+
+  if (parsed.items.length === 1) {
+    // Update as single product. If it had children before, delete them.
+    const it = parsed.items[0];
+    await db
+      .delete(products)
+      .where(eq(products.parentId, parsed.id));
+    const [row] = await db
+      .update(products)
+      .set({
+        name: it.name,
+        priceUsd: priceToString(it.priceUsd),
+        notes: it.notes ?? null,
+        categoryId: it.categoryId,
+        screenshotUrl: parsed.screenshotUrl ?? null,
+        productUrl: parsed.productUrl || null,
+        storeId: resolvedStoreId,
+        orderByDate: parsed.orderByDate || null,
+        shippingEta: parsed.shippingEta ?? null,
+        destination: parsed.destination,
+        priority: parsed.priority,
+        forWhom: it.forWhom ?? parsed.forWhom ?? null,
+        updatedAt: new Date(),
+      })
+      .where(eq(products.id, parsed.id))
+      .returning();
+    revalidatePath("/");
+    return row;
+  }
+
+  // Multi-item: update parent fields, replace children.
+  const finalParentName =
+    parsed.parentName?.trim() ||
+    `${parsed.items[0].name} +${parsed.items.length - 1}`;
+
+  const [parent] = await db
+    .update(products)
+    .set({
+      name: finalParentName,
+      priceUsd: null,
+      notes: null,
+      categoryId: null,
+      screenshotUrl: parsed.screenshotUrl ?? null,
+      productUrl: parsed.productUrl || null,
+      storeId: resolvedStoreId,
+      orderByDate: parsed.orderByDate || null,
+      shippingEta: parsed.shippingEta ?? null,
+      destination: parsed.destination,
+      priority: parsed.priority,
+      forWhom: parsed.forWhom ?? null,
+      updatedAt: new Date(),
+    })
+    .where(eq(products.id, parsed.id))
+    .returning();
+
+  // Replace children (simplest correct approach for MVP).
+  await db.delete(products).where(eq(products.parentId, parsed.id));
+  await db.insert(products).values(
+    parsed.items.map((it) => ({
+      parentId: parsed.id,
+      name: it.name,
+      priceUsd: priceToString(it.priceUsd),
+      notes: it.notes ?? null,
+      categoryId: it.categoryId,
+      forWhom: it.forWhom ?? parsed.forWhom ?? null,
+      destination: parsed.destination,
+      priority: parsed.priority,
+    }))
+  );
+
+  revalidatePath("/");
+  return parent;
+}
+
+// ----- Toggle / Delete ----------------------------------------------------
 
 export async function togglePurchased(id: number, purchased: boolean) {
   const db = getDb();
@@ -67,18 +324,14 @@ export async function togglePurchased(id: number, purchased: boolean) {
 
 export async function deleteProduct(id: number) {
   const db = getDb();
+  // children cascade via FK
   await db.delete(products).where(eq(products.id, id));
   revalidatePath("/");
 }
 
-export async function extractFromScreenshot(
-  formData: FormData
-): Promise<{
-  screenshotUrl: string;
-  extracted: Awaited<ReturnType<typeof extractProductFromScreenshot>>;
-  matchedCategoryId: number | null;
-  matchedStoreId: number | null;
-}> {
+// ----- Extract -----------------------------------------------------------
+
+export async function extractFromScreenshot(formData: FormData) {
   const file = formData.get("file");
   if (!(file instanceof File)) {
     throw new Error("Missing file");
@@ -112,26 +365,30 @@ export async function extractFromScreenshot(
     storeNames: allStores.map((s) => s.name),
   });
 
-  const matchedCategoryId = extracted.suggestedCategory
-    ? allCats.find(
-        (c) =>
-          c.name.toLowerCase() === extracted.suggestedCategory!.toLowerCase()
-      )?.id ?? null
-    : null;
-
   const matchedStoreId = extracted.suggestedStore
     ? allStores.find(
         (s) => s.name.toLowerCase() === extracted.suggestedStore!.toLowerCase()
       )?.id ?? null
     : null;
 
+  const itemsWithMatches = extracted.items.map((it) => ({
+    ...it,
+    matchedCategoryId: it.suggestedCategory
+      ? allCats.find(
+          (c) => c.name.toLowerCase() === it.suggestedCategory!.toLowerCase()
+        )?.id ?? null
+      : null,
+  }));
+
   return {
     screenshotUrl: blob.url,
     extracted,
-    matchedCategoryId,
     matchedStoreId,
+    itemsWithMatches,
   };
 }
+
+// ----- Category / Store -------------------------------------------------
 
 export async function createCategory(name: string, emoji?: string) {
   const db = getDb();
