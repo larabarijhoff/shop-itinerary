@@ -24,7 +24,8 @@ import {
   ScreenshotUploader,
   type ExtractionResult,
 } from "@/components/screenshot-uploader";
-import { createProduct, updateProduct } from "@/app/actions";
+import { Sparkles, X as XIcon } from "lucide-react";
+import { createProduct, updateProduct, joinExistingOrder } from "@/app/actions";
 import type { ProductWithRelations } from "@/components/product-card";
 
 interface Category {
@@ -122,14 +123,46 @@ interface Props {
   categories: Category[];
   stores: Store[];
   product?: ProductWithRelations | null;
+  existingProducts?: ProductWithRelations[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
+}
+
+/**
+ * Find an open standalone or order with matching store + destination that the
+ * new item could be joined to. Returns first match (most recent).
+ */
+function findJoinCandidate(
+  storeName: string,
+  destination: "davis" | "sf" | "either",
+  existingProducts: ProductWithRelations[] | undefined
+): ProductWithRelations | null {
+  if (!existingProducts || !storeName.trim()) return null;
+  const wanted = storeName.trim().toLowerCase();
+  return (
+    existingProducts.find((p) => {
+      if (p.store?.name?.toLowerCase() !== wanted) return false;
+      // destination compatibility: exact match, or one of them is "either"
+      const destOk =
+        p.destination === destination ||
+        p.destination === "either" ||
+        destination === "either";
+      if (!destOk) return false;
+      // Has at least one unpurchased thing
+      const hasOpen =
+        (p.children && p.children.length > 0
+          ? p.children.some((c) => !c.purchased)
+          : !p.purchased);
+      return hasOpen;
+    }) ?? null
+  );
 }
 
 export function ProductSheet({
   categories,
   stores,
   product,
+  existingProducts,
   open,
   onOpenChange,
 }: Props) {
@@ -145,6 +178,7 @@ export function ProductSheet({
           categories={categories}
           stores={stores}
           product={product ?? null}
+          existingProducts={existingProducts}
           onDone={() => onOpenChange(false)}
         />
       </DialogContent>
@@ -156,11 +190,13 @@ function ProductFormBody({
   categories,
   stores,
   product,
+  existingProducts,
   onDone,
 }: {
   categories: Category[];
   stores: Store[];
   product: ProductWithRelations | null;
+  existingProducts?: ProductWithRelations[];
   onDone: () => void;
 }) {
   const isEdit = !!product;
@@ -168,11 +204,36 @@ function ProductFormBody({
     product ? formFromProduct(product) : emptyForm
   );
   const [isPending, startTransition] = useTransition();
+  // When user accepts the join suggestion, we remember the target id
+  // and the form switches into "joining" mode.
+  const [joinTargetId, setJoinTargetId] = useState<number | null>(null);
 
   const hasMultipleItems = form.items.length > 1;
   // Show parent/total UI only when multi + grouped as order
   const isOrder = hasMultipleItems && !form.separateItems;
   const total = sumPrices(form.items);
+
+  // Suggestion: detect open order/standalone matching the store + destination
+  // (only in create mode and when not already joining).
+  const joinCandidate = !isEdit && joinTargetId === null
+    ? findJoinCandidate(form.storeName, form.destination, existingProducts)
+    : null;
+  const joiningTarget =
+    joinTargetId !== null && existingProducts
+      ? existingProducts.find((p) => p.id === joinTargetId) ?? null
+      : null;
+
+  function candidateSummary(p: ProductWithRelations): string {
+    const hasChildren = p.children && p.children.length > 0;
+    if (hasChildren) {
+      const openCount = p.children!.filter((c) => !c.purchased).length;
+      return `${p.name} · ${p.children!.length} items${
+        openCount < p.children!.length ? ` (${openCount} sin comprar)` : ""
+      }`;
+    }
+    const price = p.priceUsd ? ` · $${Number(p.priceUsd).toFixed(2)}` : "";
+    return `${p.name}${price}`;
+  }
 
   function updateItem(idx: number, patch: Partial<ItemField>) {
     setForm((f) => ({
@@ -257,6 +318,25 @@ function ProductFormBody({
     }
     startTransition(async () => {
       try {
+        const items = validItems.map((it) => ({
+          name: it.name.trim(),
+          priceUsd: it.priceUsd === "" ? null : it.priceUsd,
+          notes: it.notes || null,
+          categoryId: it.categoryId || null,
+        }));
+
+        // Joining an existing order: shared fields come from the target.
+        if (joinTargetId !== null) {
+          await joinExistingOrder({ targetId: joinTargetId, items });
+          toast.success(
+            `Sumado al pedido${
+              joiningTarget ? ` de ${joiningTarget.store?.name ?? "tu lista"}` : ""
+            }`
+          );
+          onDone();
+          return;
+        }
+
         const payload = {
           parentName: form.parentName.trim() || null,
           storeName: form.storeName.trim() || null,
@@ -268,16 +348,17 @@ function ProductFormBody({
           priority: form.priority,
           forWhom: form.forWhom || null,
           separate: form.separateItems,
-          items: validItems.map((it) => ({
-            name: it.name.trim(),
-            priceUsd: it.priceUsd === "" ? null : it.priceUsd,
-            notes: it.notes || null,
-            categoryId: it.categoryId || null,
-          })),
+          items,
         };
         if (isEdit && product) {
           await updateProduct({ id: product.id, ...payload });
-          toast.success("Guardado");
+          const wasOrder = (product.children?.length ?? 0) > 0;
+          const splitting = wasOrder && form.separateItems;
+          toast.success(
+            splitting
+              ? "Separado en items sueltos"
+              : "Guardado"
+          );
         } else {
           await createProduct(payload);
           toast.success("Agregado a la lista");
@@ -304,7 +385,59 @@ function ProductFormBody({
           onClear={() => setForm((f) => ({ ...f, screenshotUrl: "" }))}
         />
 
-        {hasMultipleItems && !isEdit && (
+        {/* Suggestion: matching open order/standalone for this store + destination */}
+        {joinCandidate && joinTargetId === null && (
+          <div className="rounded-xl border border-primary/30 bg-primary/5 p-3 space-y-2 animate-in fade-in-0 slide-in-from-top-1 duration-300">
+            <div className="flex items-start gap-2 text-sm">
+              <Sparkles className="h-4 w-4 mt-0.5 text-primary shrink-0" />
+              <div className="flex-1">
+                <div className="font-medium">
+                  Tenés un pedido de {joinCandidate.store?.name ?? "esta tienda"} abierto
+                </div>
+                <div className="text-muted-foreground text-[13px] mt-0.5">
+                  {candidateSummary(joinCandidate)}
+                </div>
+              </div>
+            </div>
+            <div className="flex gap-2 pt-1">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setJoinTargetId(joinCandidate.id)}
+                className="flex-1"
+              >
+                Sí, sumar a este pedido
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Joining mode: pinned banner showing target */}
+        {joinTargetId !== null && joiningTarget && (
+          <div className="rounded-xl border border-primary/40 bg-primary/10 p-3 flex items-center gap-2 animate-in fade-in-0 duration-200">
+            <Sparkles className="h-4 w-4 text-primary shrink-0" />
+            <div className="flex-1 text-sm">
+              <div className="font-medium">
+                Sumando a {joiningTarget.store?.name ?? "tu pedido"}
+              </div>
+              <div className="text-muted-foreground text-[13px]">
+                {candidateSummary(joiningTarget)}
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => setJoinTargetId(null)}
+              aria-label="Cancelar"
+              className="h-7 w-7 shrink-0"
+            >
+              <XIcon className="h-4 w-4" />
+            </Button>
+          </div>
+        )}
+
+        {hasMultipleItems && joinTargetId === null && (
           <div className="space-y-1.5">
             <Label className="text-xs text-muted-foreground">
               ¿Estos items van juntos en un pedido o son cosas sueltas?
@@ -340,7 +473,7 @@ function ProductFormBody({
           </div>
         )}
 
-        {isOrder && (
+        {isOrder && joinTargetId === null && (
           <div className="space-y-1.5">
             <Label htmlFor="parentName">Nombre del pedido</Label>
             <Input
@@ -395,8 +528,9 @@ function ProductFormBody({
           </Button>
         </div>
 
-        <Separator />
+        {joinTargetId === null && <Separator />}
 
+        {joinTargetId === null && (
         <div className="space-y-4">
           <div className="text-sm font-medium text-muted-foreground">
             {isOrder
@@ -533,6 +667,7 @@ function ProductFormBody({
             />
           </div>
         </div>
+        )}
       </form>
       <div className="px-5 py-3 border-t bg-background shrink-0">
         <Button
@@ -542,7 +677,11 @@ function ProductFormBody({
           className="w-full"
         >
           {isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-          {isEdit ? "Guardar cambios" : "Guardar"}
+          {joinTargetId !== null
+            ? "Sumar al pedido"
+            : isEdit
+            ? "Guardar cambios"
+            : "Guardar"}
         </Button>
       </div>
     </>

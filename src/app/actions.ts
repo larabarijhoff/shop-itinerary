@@ -234,6 +234,39 @@ export async function updateProduct(input: unknown) {
     storeName: parsed.storeName ?? null,
   });
 
+  // Split: existing record (single or order) → N independent standalones,
+  // each carrying the shared fields. The current record is deleted (cascade
+  // takes children with it) and N fresh rows are inserted.
+  if (parsed.items.length > 1 && parsed.separate) {
+    const existing = await db.query.products.findFirst({
+      where: eq(products.id, parsed.id),
+      columns: { screenshotUrl: true },
+    });
+    await db.delete(products).where(eq(products.id, parsed.id));
+    const inheritScreenshot =
+      parsed.screenshotUrl ?? existing?.screenshotUrl ?? null;
+    await db.insert(products).values(
+      parsed.items.map((it, idx) => ({
+        name: it.name,
+        priceUsd: priceToString(it.priceUsd),
+        notes: it.notes ?? null,
+        categoryId: it.categoryId,
+        // Keep the original screenshot on the first one, blank for the rest —
+        // less surprising than duplicating the same image to unrelated items.
+        screenshotUrl: idx === 0 ? inheritScreenshot : null,
+        productUrl: parsed.productUrl || null,
+        storeId: resolvedStoreId,
+        orderByDate: parsed.orderByDate || null,
+        shippingEta: parsed.shippingEta ?? null,
+        destination: parsed.destination,
+        priority: parsed.priority,
+        forWhom: it.forWhom ?? parsed.forWhom ?? null,
+      }))
+    );
+    revalidatePath("/");
+    return null;
+  }
+
   if (parsed.items.length === 1) {
     // Update as single product. If it had children before, delete them.
     const it = parsed.items[0];
@@ -305,6 +338,109 @@ export async function updateProduct(input: unknown) {
 
   revalidatePath("/");
   return parent;
+}
+
+// ----- Join existing order ------------------------------------------------
+
+const JoinInputSchema = z.object({
+  targetId: z.number().int().positive(),
+  items: z.array(ItemInputSchema).min(1),
+});
+
+export async function joinExistingOrder(input: unknown) {
+  const parsed = JoinInputSchema.parse(input);
+  const db = getDb();
+
+  const target = await db.query.products.findFirst({
+    where: eq(products.id, parsed.targetId),
+    with: { children: true, store: true },
+  });
+  if (!target) throw new Error("No encontré ese producto/pedido");
+
+  let parentId: number;
+
+  if (target.parentId !== null) {
+    // Target itself is a child — join its parent instead
+    parentId = target.parentId;
+  } else if (target.children && target.children.length > 0) {
+    // Target is already a parent (existing order) — just add new children
+    parentId = target.id;
+  } else {
+    // Target is a standalone — convert to a parent + move target into children
+    const seedName = target.store?.name
+      ? `${target.store.name} x2`
+      : `${target.name} +1`;
+
+    const [newParent] = await db
+      .insert(products)
+      .values({
+        name: seedName,
+        priceUsd: null,
+        notes: null,
+        categoryId: null,
+        screenshotUrl: target.screenshotUrl,
+        productUrl: target.productUrl,
+        storeId: target.storeId,
+        orderByDate: target.orderByDate,
+        shippingEta: target.shippingEta,
+        destination: target.destination,
+        priority: target.priority,
+        forWhom: target.forWhom,
+      })
+      .returning();
+
+    // Demote target into a child of the new parent; its visual fields move up.
+    await db
+      .update(products)
+      .set({
+        parentId: newParent.id,
+        screenshotUrl: null,
+        productUrl: null,
+        // Children inherit destination/priority from parent at render — store both
+        destination: target.destination,
+        priority: target.priority,
+        updatedAt: new Date(),
+      })
+      .where(eq(products.id, target.id));
+
+    parentId = newParent.id;
+  }
+
+  // Insert new items as children of the (existing or freshly-created) parent
+  const parent = await db.query.products.findFirst({
+    where: eq(products.id, parentId),
+    with: { children: true },
+  });
+
+  await db.insert(products).values(
+    parsed.items.map((it) => ({
+      parentId,
+      name: it.name,
+      priceUsd: priceToString(it.priceUsd),
+      notes: it.notes ?? null,
+      categoryId: it.categoryId,
+      forWhom: it.forWhom ?? null,
+      destination: parent?.destination ?? "either",
+      priority: parent?.priority ?? "normal",
+    }))
+  );
+
+  // Bump parent name to reflect new count (if it ends in "xN")
+  if (parent) {
+    const newCount = (parent.children?.length ?? 0) + parsed.items.length;
+    const updatedName = /x\d+$/.test(parent.name)
+      ? parent.name.replace(/x\d+$/, `x${newCount}`)
+      : parent.name;
+    if (updatedName !== parent.name) {
+      await db
+        .update(products)
+        .set({ name: updatedName, updatedAt: new Date() })
+        .where(eq(products.id, parentId));
+    }
+  }
+
+  revalidatePath("/");
+  return parentId;
 }
 
 // ----- Toggle / Delete ----------------------------------------------------

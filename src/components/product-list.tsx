@@ -1,10 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { format, parseISO } from "date-fns";
 import { es } from "date-fns/locale";
+import { LayoutGrid, List as ListIcon } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Separator } from "@/components/ui/separator";
+import { Button } from "@/components/ui/button";
 import {
   ProductCard,
   type ProductWithRelations,
@@ -27,11 +29,24 @@ interface Props {
 }
 
 const ORDERS_GROUP = "📦 Pedidos";
+const LAYOUT_KEY = "shop-itinerary:layout";
+
+type Layout = "cards" | "list";
 
 export function ProductList({ products, categories, stores }: Props) {
   const [view, setView] = useState<"all" | "category" | "store" | "timeline">(
     "all"
   );
+  const [layout, setLayout] = useState<Layout>("cards");
+
+  // Load persisted layout on mount, save on change.
+  useEffect(() => {
+    const saved = localStorage.getItem(LAYOUT_KEY);
+    if (saved === "cards" || saved === "list") setLayout(saved);
+  }, []);
+  useEffect(() => {
+    localStorage.setItem(LAYOUT_KEY, layout);
+  }, [layout]);
 
   const grouped = useMemo(() => {
     const byCategory = new Map<string, ProductWithRelations[]>();
@@ -83,30 +98,86 @@ export function ProductList({ products, categories, stores }: Props) {
 
   if (products.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed p-10 text-center text-sm text-muted-foreground">
-        Todavía no agregaste nada. Tocá el <strong>+</strong> abajo a la derecha
-        para sumar tu primer producto.
+      <div className="relative rounded-2xl border border-border/60 p-12 text-center overflow-hidden">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 -z-10 opacity-40 bg-[radial-gradient(circle_at_50%_0%,oklch(0.80_0.18_10/0.25)_0%,transparent_60%)]"
+        />
+        <div className="text-5xl mb-3">🛍️</div>
+        <p className="font-heading text-lg italic mb-1">empezá tu lista</p>
+        <p className="text-sm text-muted-foreground">
+          Tocá el <strong className="text-primary">+</strong> rosa abajo a la
+          derecha y subí el primer screenshot.
+        </p>
       </div>
     );
   }
 
   return (
-    <Tabs value={view} onValueChange={(v) => setView(v as typeof view)}>
-      <TabsList className="grid w-full grid-cols-4">
-        <TabsTrigger value="all">Todo</TabsTrigger>
-        <TabsTrigger value="category">Categoría</TabsTrigger>
-        <TabsTrigger value="store">Tienda</TabsTrigger>
-        <TabsTrigger value="timeline">Timeline</TabsTrigger>
-      </TabsList>
+    <Tabs
+      value={view}
+      onValueChange={(v) => setView(v as typeof view)}
+      className="animate-in fade-in-0 duration-500 delay-100 fill-mode-both"
+    >
+      <div className="flex items-center gap-2">
+        <TabsList className="grid flex-1 grid-cols-4">
+          <TabsTrigger value="all">Todo</TabsTrigger>
+          <TabsTrigger value="category">Categoría</TabsTrigger>
+          <TabsTrigger value="store">Tienda</TabsTrigger>
+          <TabsTrigger value="timeline">Timeline</TabsTrigger>
+        </TabsList>
+        <div className="inline-flex rounded-full border bg-card/40 p-0.5 shrink-0">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={() => setLayout("cards")}
+            className={`h-7 w-7 rounded-full transition-colors ${
+              layout === "cards"
+                ? "bg-primary/15 text-primary"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+            aria-label="Vista tarjetas"
+            aria-pressed={layout === "cards"}
+          >
+            <LayoutGrid className="h-4 w-4" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={() => setLayout("list")}
+            className={`h-7 w-7 rounded-full transition-colors ${
+              layout === "list"
+                ? "bg-primary/15 text-primary"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+            aria-label="Vista lista"
+            aria-pressed={layout === "list"}
+          >
+            <ListIcon className="h-4 w-4" />
+          </Button>
+        </div>
+      </div>
 
       <TabsContent value="all" className="mt-4">
-        <Grid items={products} categories={categories} stores={stores} />
+        <Grid
+          items={products}
+          categories={categories}
+          stores={stores}
+          layout={layout}
+        />
       </TabsContent>
 
       <TabsContent value="category" className="mt-4 space-y-6">
         {grouped.byCategory.map(([key, items]) => (
           <Section key={key} title={key} count={items.length}>
-            <Grid items={items} categories={categories} stores={stores} />
+            <Grid
+              items={items}
+              categories={categories}
+              stores={stores}
+              layout={layout}
+            />
           </Section>
         ))}
       </TabsContent>
@@ -114,7 +185,12 @@ export function ProductList({ products, categories, stores }: Props) {
       <TabsContent value="store" className="mt-4 space-y-6">
         {grouped.byStore.map(([key, items]) => (
           <Section key={key} title={key} count={items.length}>
-            <Grid items={items} categories={categories} stores={stores} />
+            <Grid
+              items={items}
+              categories={categories}
+              stores={stores}
+              layout={layout}
+            />
           </Section>
         ))}
       </TabsContent>
@@ -134,7 +210,12 @@ export function ProductList({ products, categories, stores }: Props) {
               })}
               count={items.length}
             >
-              <Grid items={items} categories={categories} stores={stores} />
+              <Grid
+                items={items}
+                categories={categories}
+                stores={stores}
+                layout={layout}
+              />
             </Section>
           ))
         )}
@@ -154,9 +235,11 @@ function Section({
 }) {
   return (
     <section className="space-y-3">
-      <div className="flex items-center gap-2">
-        <h2 className="text-sm font-semibold capitalize">{title}</h2>
-        <span className="text-xs text-muted-foreground">({count})</span>
+      <div className="flex items-baseline gap-2">
+        <h2 className="font-heading text-xl font-medium tracking-tight capitalize">
+          {title}
+        </h2>
+        <span className="text-sm text-muted-foreground">({count})</span>
         <Separator className="flex-1" />
       </div>
       {children}
@@ -168,11 +251,28 @@ function Grid({
   items,
   categories,
   stores,
+  layout,
 }: {
   items: ProductWithRelations[];
   categories: Category[];
   stores: Store[];
+  layout: Layout;
 }) {
+  if (layout === "list") {
+    return (
+      <ul className="divide-y divide-border/60 rounded-2xl border border-border/60 overflow-hidden bg-card/40 backdrop-blur-sm">
+        {items.map((p) => (
+          <ProductCard
+            key={p.id}
+            product={p}
+            categories={categories}
+            stores={stores}
+            layout="list"
+          />
+        ))}
+      </ul>
+    );
+  }
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
       {items.map((p) => (
@@ -181,6 +281,7 @@ function Grid({
           product={p}
           categories={categories}
           stores={stores}
+          layout="cards"
         />
       ))}
     </div>

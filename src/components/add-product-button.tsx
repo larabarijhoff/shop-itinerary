@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import { Plus } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { ProductSheet } from "@/components/product-sheet";
+import type { ProductWithRelations } from "@/components/product-card";
 
 interface Category {
   id: number;
@@ -18,24 +18,27 @@ interface Store {
 export function AddProductButton({
   categories,
   stores,
+  existingProducts,
 }: {
   categories: Category[];
   stores: Store[];
+  existingProducts?: ProductWithRelations[];
 }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button
-        size="lg"
+      <button
+        type="button"
         onClick={() => setOpen(true)}
-        className="fixed bottom-4 right-4 h-14 w-14 rounded-full shadow-lg z-50 p-0"
         aria-label="Agregar producto"
+        className="fixed bottom-5 right-5 h-14 w-14 rounded-full z-50 grid place-items-center text-primary-foreground transition-transform hover:scale-105 active:scale-95 shadow-[0_8px_28px_-6px_oklch(0.80_0.18_10/0.55)] bg-[linear-gradient(135deg,oklch(0.82_0.13_25),oklch(0.74_0.16_350))]"
       >
-        <Plus className="h-6 w-6" />
-      </Button>
+        <Plus className="h-6 w-6" strokeWidth={2.5} />
+      </button>
       <ProductSheet
         categories={categories}
         stores={stores}
+        existingProducts={existingProducts}
         open={open}
         onOpenChange={setOpen}
       />

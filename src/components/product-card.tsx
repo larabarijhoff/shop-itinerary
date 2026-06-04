@@ -6,6 +6,7 @@ import { format, parseISO, differenceInDays } from "date-fns";
 import {
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   ExternalLink,
   MoreVertical,
@@ -64,6 +65,8 @@ interface Store {
   name: string;
 }
 
+type Layout = "cards" | "list";
+
 const destinationLabel: Record<ProductWithRelations["destination"], string> = {
   davis: "Davis",
   sf: "SF",
@@ -74,10 +77,12 @@ export function ProductCard({
   product,
   categories,
   stores,
+  layout = "cards",
 }: {
   product: ProductWithRelations;
   categories: Category[];
   stores: Store[];
+  layout?: Layout;
 }) {
   const [isPending, startTransition] = useTransition();
   const [editing, setEditing] = useState(false);
@@ -92,15 +97,234 @@ export function ProductCard({
   const allChildrenBought = isOrder && childrenBought === children.length;
 
   const orderDate = product.orderByDate ? parseISO(product.orderByDate) : null;
-  const daysUntilOrder = orderDate ? differenceInDays(orderDate, new Date()) : null;
+  const daysUntilOrder = orderDate
+    ? differenceInDays(orderDate, new Date())
+    : null;
   const orderUrgent = daysUntilOrder !== null && daysUntilOrder <= 3;
 
   const muted = isOrder ? allChildrenBought : product.purchased;
 
+  const dropdown = (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="icon"
+            className={
+              layout === "list"
+                ? "h-7 w-7 shrink-0"
+                : "h-7 w-7 -mr-2 -mt-1"
+            }
+            onClick={(e) => e.stopPropagation()}
+          />
+        }
+      >
+        <MoreVertical className="h-4 w-4" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onClick={() => setEditing(true)}>
+          <Pencil className="h-4 w-4 mr-2" />
+          Editar
+        </DropdownMenuItem>
+        {product.productUrl && (
+          <DropdownMenuItem
+            render={
+              <a
+                href={product.productUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              />
+            }
+          >
+            <ExternalLink className="h-4 w-4 mr-2" />
+            Abrir link
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem
+          variant="destructive"
+          onClick={() => {
+            const msg = isOrder
+              ? `¿Eliminar este pedido y sus ${children.length} items?`
+              : "¿Eliminar este producto?";
+            if (confirm(msg)) {
+              startTransition(() => deleteProduct(product.id));
+            }
+          }}
+        >
+          <Trash2 className="h-4 w-4 mr-2" />
+          Eliminar
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
+  const sheet = (
+    <ProductSheet
+      categories={categories}
+      stores={stores}
+      product={editing ? product : null}
+      open={editing}
+      onOpenChange={setEditing}
+    />
+  );
+
+  if (layout === "list") {
+    return (
+      <li
+        className={cn(
+          "px-4 py-3 transition-all duration-200 hover:bg-primary/5",
+          muted && "opacity-50",
+          isOrder && "cursor-pointer"
+        )}
+        onClick={(e) => {
+          if (isOrder) {
+            // Only toggle expand when clicking the row itself, not children
+            if ((e.target as HTMLElement).closest("[data-no-row-click]"))
+              return;
+            setExpanded((v) => !v);
+          }
+        }}
+      >
+        <div className="flex items-center gap-2">
+          {isOrder ? (
+            <div className="shrink-0 w-5 flex justify-center text-muted-foreground">
+              {expanded ? (
+                <ChevronDown className="h-4 w-4" />
+              ) : (
+                <ChevronRight className="h-4 w-4" />
+              )}
+            </div>
+          ) : (
+            <div data-no-row-click className="shrink-0">
+              <Checkbox
+                id={`bought-${product.id}`}
+                checked={product.purchased}
+                disabled={isPending}
+                onCheckedChange={(checked) =>
+                  startTransition(() =>
+                    togglePurchased(product.id, !!checked)
+                  )
+                }
+              />
+            </div>
+          )}
+          <div className="flex-1 min-w-0">
+            <div
+              className={cn(
+                "text-base font-medium leading-snug truncate",
+                muted && "line-through"
+              )}
+            >
+              {isOrder && (
+                <span className="mr-1 text-muted-foreground">📦</span>
+              )}
+              {product.name}
+              {isOrder && (
+                <span className="text-sm text-muted-foreground font-normal ml-1.5">
+                  ({childrenBought}/{children.length})
+                </span>
+              )}
+            </div>
+            <div className="text-[13px] text-muted-foreground flex flex-wrap gap-x-2 leading-snug mt-0.5">
+              {product.store && <span>{product.store.name}</span>}
+              <span>→ {destinationLabel[product.destination]}</span>
+              {!isOrder && product.category && (
+                <span>
+                  {product.category.emoji} {product.category.name}
+                </span>
+              )}
+              {product.shippingEta && (
+                <span className="inline-flex items-center gap-0.5">
+                  <Truck className="h-3 w-3" />
+                  {product.shippingEta}
+                </span>
+              )}
+              {product.priority === "urgent" && (
+                <span className="text-destructive font-medium">URGENTE</span>
+              )}
+              {orderDate && !muted && (
+                <span
+                  className={
+                    orderUrgent ? "text-destructive font-medium" : ""
+                  }
+                >
+                  ← {format(orderDate, "d MMM")}
+                  {daysUntilOrder !== null && daysUntilOrder >= 0 && (
+                    <>
+                      {" "}
+                      ({daysUntilOrder === 0 ? "hoy" : `${daysUntilOrder}d`})
+                    </>
+                  )}
+                  {daysUntilOrder !== null && daysUntilOrder < 0 &&
+                    " (vencido)"}
+                </span>
+              )}
+            </div>
+          </div>
+          {(isOrder || product.priceUsd) && (
+            <div className="font-mono text-base shrink-0 tabular-nums">
+              ${totalUsd.toFixed(2)}
+            </div>
+          )}
+          <div data-no-row-click>{dropdown}</div>
+        </div>
+
+        {isOrder && expanded && (
+          <ul
+            data-no-row-click
+            className="mt-2 ml-7 space-y-1.5 border-l border-border pl-3"
+          >
+            {children.map((child) => (
+              <li
+                key={child.id}
+                className="flex items-start gap-2 text-[13px]"
+              >
+                <Checkbox
+                  id={`bought-${child.id}`}
+                  checked={child.purchased}
+                  onCheckedChange={(checked) =>
+                    startTransition(() =>
+                      togglePurchased(child.id, !!checked)
+                    )
+                  }
+                  className="mt-0.5"
+                />
+                <label
+                  htmlFor={`bought-${child.id}`}
+                  className={cn(
+                    "flex-1 cursor-pointer select-none flex items-baseline justify-between gap-2",
+                    child.purchased && "line-through opacity-60"
+                  )}
+                >
+                  <span className="flex-1 min-w-0">
+                    <span className="font-medium">{child.name}</span>
+                    {child.category && (
+                      <span className="text-muted-foreground ml-1.5">
+                        · {child.category.emoji} {child.category.name}
+                      </span>
+                    )}
+                  </span>
+                  {child.priceUsd && (
+                    <span className="font-mono tabular-nums shrink-0">
+                      ${Number(child.priceUsd).toFixed(2)}
+                    </span>
+                  )}
+                </label>
+              </li>
+            ))}
+          </ul>
+        )}
+        {sheet}
+      </li>
+    );
+  }
+
+  // ---- Cards layout (default) -------------------------------------------
   return (
     <Card
       className={cn(
-        "overflow-hidden flex flex-col transition-opacity",
+        "overflow-hidden flex flex-col transition-all duration-200 hover:shadow-[0_8px_24px_-12px_oklch(0.80_0.15_10/0.35)] hover:border-primary/20",
         muted && "opacity-50"
       )}
     >
@@ -123,70 +347,24 @@ export function ProductCard({
           )}
         </div>
       )}
-      <div className="p-3 flex flex-col gap-2 flex-1">
+      <div className="p-4 flex flex-col gap-2 flex-1">
         <div className="flex items-start justify-between gap-2">
           <h3
             className={cn(
-              "font-medium leading-tight text-sm",
+              "font-medium leading-snug text-base",
               muted && "line-through"
             )}
           >
             {product.name}
           </h3>
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7 -mr-2 -mt-1"
-                />
-              }
-            >
-              <MoreVertical className="h-4 w-4" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => setEditing(true)}>
-                <Pencil className="h-4 w-4 mr-2" />
-                Editar
-              </DropdownMenuItem>
-              {product.productUrl && (
-                <DropdownMenuItem
-                  render={
-                    <a
-                      href={product.productUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    />
-                  }
-                >
-                  <ExternalLink className="h-4 w-4 mr-2" />
-                  Abrir link
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem
-                variant="destructive"
-                onClick={() => {
-                  const msg = isOrder
-                    ? `¿Eliminar este pedido y sus ${children.length} items?`
-                    : "¿Eliminar este producto?";
-                  if (confirm(msg)) {
-                    startTransition(() => deleteProduct(product.id));
-                  }
-                }}
-              >
-                <Trash2 className="h-4 w-4 mr-2" />
-                Eliminar
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          {dropdown}
         </div>
 
         {(isOrder || product.priceUsd) && (
-          <div className="font-mono text-base font-semibold">
+          <div className="font-mono text-lg font-semibold tabular-nums">
             ${totalUsd.toFixed(2)}
             {isOrder && (
-              <span className="text-xs text-muted-foreground ml-1 font-sans font-normal">
+              <span className="text-xs text-muted-foreground ml-1.5 font-sans font-normal">
                 total
               </span>
             )}
@@ -195,25 +373,25 @@ export function ProductCard({
 
         <div className="flex flex-wrap gap-1">
           {!isOrder && product.category && (
-            <Badge variant="secondary" className="text-[10px]">
+            <Badge variant="secondary" className="text-[11px]">
               {product.category.emoji} {product.category.name}
             </Badge>
           )}
           {product.store && (
-            <Badge variant="outline" className="text-[10px]">
+            <Badge variant="outline" className="text-[11px]">
               {product.store.name}
             </Badge>
           )}
-          <Badge variant="outline" className="text-[10px]">
+          <Badge variant="outline" className="text-[11px]">
             → {destinationLabel[product.destination]}
           </Badge>
           {product.priority === "urgent" && (
-            <Badge variant="destructive" className="text-[10px]">
+            <Badge variant="destructive" className="text-[11px]">
               URGENTE
             </Badge>
           )}
           {product.shippingEta && (
-            <Badge variant="outline" className="text-[10px]">
+            <Badge variant="outline" className="text-[11px]">
               <Truck className="h-3 w-3 mr-1" />
               {product.shippingEta}
             </Badge>
@@ -221,7 +399,7 @@ export function ProductCard({
         </div>
 
         {(product.forWhom || (!isOrder && product.notes)) && (
-          <div className="text-xs text-muted-foreground space-y-0.5">
+          <div className="text-[13px] text-muted-foreground space-y-0.5">
             {product.forWhom && <div>para: {product.forWhom}</div>}
             {!isOrder && product.notes && (
               <div className="italic">{product.notes}</div>
@@ -232,7 +410,7 @@ export function ProductCard({
         {orderDate && !muted && (
           <div
             className={cn(
-              "text-xs",
+              "text-[13px]",
               orderUrgent
                 ? "text-destructive font-medium"
                 : "text-muted-foreground"
@@ -272,7 +450,7 @@ export function ProductCard({
                     className="flex items-start gap-2 text-xs border-l-2 border-border pl-2"
                   >
                     <Checkbox
-                      id={`bought-${child.id}`}
+                      id={`bought-${child.id}-card`}
                       checked={child.purchased}
                       onCheckedChange={(checked) =>
                         startTransition(() =>
@@ -282,7 +460,7 @@ export function ProductCard({
                       className="mt-0.5"
                     />
                     <label
-                      htmlFor={`bought-${child.id}`}
+                      htmlFor={`bought-${child.id}-card`}
                       className={cn(
                         "flex-1 cursor-pointer select-none",
                         child.purchased && "line-through opacity-60"
@@ -315,17 +493,15 @@ export function ProductCard({
         ) : (
           <div className="flex items-center gap-2 mt-auto pt-1">
             <Checkbox
-              id={`bought-${product.id}`}
+              id={`bought-${product.id}-card`}
               checked={product.purchased}
               disabled={isPending}
               onCheckedChange={(checked) =>
-                startTransition(() =>
-                  togglePurchased(product.id, !!checked)
-                )
+                startTransition(() => togglePurchased(product.id, !!checked))
               }
             />
             <label
-              htmlFor={`bought-${product.id}`}
+              htmlFor={`bought-${product.id}-card`}
               className="text-xs text-muted-foreground select-none cursor-pointer"
             >
               {product.purchased ? (
@@ -340,13 +516,7 @@ export function ProductCard({
           </div>
         )}
       </div>
-      <ProductSheet
-        categories={categories}
-        stores={stores}
-        product={editing ? product : null}
-        open={editing}
-        onOpenChange={setEditing}
-      />
+      {sheet}
     </Card>
   );
 }
