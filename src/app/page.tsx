@@ -28,9 +28,6 @@ export default async function Home() {
         <h1 className="font-heading text-5xl font-medium tracking-tight">
           Shop itinerary
         </h1>
-        <p className="font-heading italic text-base text-muted-foreground mt-1.5">
-          Davis 10–15 jun · SF 15–25 jun
-        </p>
       </header>
 
       <Suspense>
