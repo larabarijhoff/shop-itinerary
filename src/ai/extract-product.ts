@@ -82,7 +82,7 @@ export async function extractProductFromScreenshot({
   storeNames,
 }: ExtractInput): Promise<ExtractedScreenshot> {
   const result = await generateObject({
-    model: "anthropic/claude-haiku-4.5",
+    model: "openai/gpt-5-mini",
     schema: ExtractedScreenshotSchema,
     messages: [
       {

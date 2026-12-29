@@ -1,6 +1,6 @@
 # shop-itinerary
 
-A small personal shopping itinerary I built for trips abroad: drop a screenshot of a product page, a checkout, or even a plain-text wishlist, and the app extracts the items, prices, and store using Claude vision — then organises everything by category, store, and order-by date so I can plan the trip.
+A small personal shopping itinerary I built for trips abroad: drop a screenshot of a product page, a checkout, or even a plain-text wishlist, and the app extracts the items, prices, and store using a vision model — then organises everything by category, store, and order-by date so I can plan the trip.
 
 Single-user Next.js app deployed to Vercel.
 
@@ -10,7 +10,7 @@ Single-user Next.js app deployed to Vercel.
 - **Tailwind CSS v4** + **shadcn/ui** (dark mode by default)
 - **Neon Postgres** (Vercel Marketplace) + **Drizzle ORM**
 - **Vercel Blob** for product screenshots
-- **Vercel AI Gateway** + **Claude Haiku 4.5** for screenshot → structured-product extraction
+- **Vercel AI Gateway** + **GPT-5 mini** for screenshot → structured-product extraction
 - **Zod** to validate what the create, update and join actions receive
 
 ## What's interesting
@@ -27,7 +27,7 @@ Auth is intentionally minimal: one shared password in `SHOP_PASSWORD`, set via V
 
 ```
 src/
-  ai/extract-product.ts     # Claude vision + Zod schema for screenshot extraction
+  ai/extract-product.ts     # Vision model + Zod schema for screenshot extraction
   app/
     actions.ts              # Server actions: createProduct, updateProduct, joinExistingOrder, extractFromScreenshot, toggle, delete
     api/login/route.ts      # Password check, sets auth cookie
