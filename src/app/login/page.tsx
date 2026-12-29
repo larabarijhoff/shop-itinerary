@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { safeRedirectPath } from "@/lib/safe-redirect";
 
 function LoginForm() {
   const router = useRouter();
@@ -29,7 +30,9 @@ function LoginForm() {
         setError("clave incorrecta");
         return;
       }
-      router.replace(searchParams.get("from") || "/");
+      router.replace(
+        safeRedirectPath(searchParams.get("from"), window.location.origin)
+      );
       router.refresh();
     });
   }
