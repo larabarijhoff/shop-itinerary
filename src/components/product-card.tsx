@@ -2,7 +2,8 @@
 
 import Image from "next/image";
 import { useState, useTransition } from "react";
-import { format, parseISO, differenceInDays } from "date-fns";
+import { format, parseISO, differenceInCalendarDays } from "date-fns";
+import { es } from "date-fns/locale";
 import {
   Check,
   ChevronDown,
@@ -98,7 +99,7 @@ export function ProductCard({
 
   const orderDate = product.orderByDate ? parseISO(product.orderByDate) : null;
   const daysUntilOrder = orderDate
-    ? differenceInDays(orderDate, new Date())
+    ? differenceInCalendarDays(orderDate, new Date())
     : null;
   const orderUrgent = daysUntilOrder !== null && daysUntilOrder <= 3;
 
@@ -249,7 +250,7 @@ export function ProductCard({
                     orderUrgent ? "text-destructive font-medium" : ""
                   }
                 >
-                  ← {format(orderDate, "d MMM")}
+                  ← {format(orderDate, "d MMM", { locale: es })}
                   {daysUntilOrder !== null && daysUntilOrder >= 0 && (
                     <>
                       {" "}
@@ -416,7 +417,7 @@ export function ProductCard({
                 : "text-muted-foreground"
             )}
           >
-            encargar antes del {format(orderDate, "d 'de' MMM")}
+            encargar antes del {format(orderDate, "d 'de' MMM", { locale: es })}
             {daysUntilOrder !== null && daysUntilOrder >= 0 && (
               <> · {daysUntilOrder === 0 ? "hoy" : `en ${daysUntilOrder}d`}</>
             )}
