@@ -5,7 +5,7 @@ import { put } from "@vercel/blob";
 import { eq, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { products, categories, stores } from "@/db/schema";
+import { products, stores } from "@/db/schema";
 import { extractProductFromScreenshot } from "@/ai/extract-product";
 
 // ----- Shared helpers -----------------------------------------------------
@@ -556,30 +556,4 @@ export async function extractFromScreenshot(formData: FormData) {
     matchedStoreId,
     itemsWithMatches,
   };
-}
-
-// ----- Category / Store -------------------------------------------------
-
-export async function createCategory(name: string, emoji?: string) {
-  const db = getDb();
-  const [row] = await db
-    .insert(categories)
-    .values({ name, emoji: emoji ?? null, sortOrder: 999 })
-    .returning();
-  revalidatePath("/");
-  return row;
-}
-
-export async function createStore(name: string, websiteUrl?: string) {
-  const db = getDb();
-  const [row] = await db
-    .insert(stores)
-    .values({
-      name,
-      websiteUrl: websiteUrl ?? null,
-      isOnline: !!websiteUrl,
-    })
-    .returning();
-  revalidatePath("/");
-  return row;
 }
