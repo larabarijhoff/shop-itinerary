@@ -1,6 +1,6 @@
 # shop-itinerary
 
-A small personal shopping itinerary I built for trips abroad: drop a screenshot of a product page, a checkout, or even a plain-text wishlist, and the app extracts the items, prices, and store using Claude vision — then organises everything by category, store, and priority so I can plan the trip.
+A small personal shopping itinerary I built for trips abroad: drop a screenshot of a product page, a checkout, or even a plain-text wishlist, and the app extracts the items, prices, and store using Claude vision — then organises everything by category, store, and order-by date so I can plan the trip.
 
 Single-user Next.js app deployed to Vercel.
 
@@ -11,7 +11,7 @@ Single-user Next.js app deployed to Vercel.
 - **Neon Postgres** (Vercel Marketplace) + **Drizzle ORM**
 - **Vercel Blob** for product screenshots
 - **Vercel AI Gateway** + **Claude Haiku 4.5** for screenshot → structured-product extraction
-- **Zod** for input validation across server actions
+- **Zod** to validate what the create, update and join actions receive
 
 ## What's interesting
 
@@ -39,7 +39,9 @@ src/
     schema.ts               # categories, stores, products (parent/child via parentId), enums
     queries.ts              # Read-side
     seed.ts                 # Default categories + popular stores
-  lib/auth.ts               # Password comparison + cookie token
+  lib/
+    auth.ts                 # Password comparison + cookie token
+    safe-redirect.ts        # Keeps the post-login redirect inside the site
   proxy.ts                  # Auth proxy (runs before every request)
 ```
 
