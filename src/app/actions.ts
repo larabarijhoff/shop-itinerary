@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { put } from "@vercel/blob";
-import { eq, sql, isNull } from "drizzle-orm";
+import { eq, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import { products, categories, stores } from "@/db/schema";
@@ -43,6 +43,8 @@ const NullableIdFromString = z
   .transform((v) => (v === null || v === "" ? null : Number(v)));
 
 const ItemInputSchema = z.object({
+  // Row id when the item already exists; absent for newly added items.
+  id: z.number().int().positive().optional(),
   name: z.string().min(1),
   priceUsd: NullableNumberFromString,
   notes: z.string().nullable().optional(),
@@ -84,6 +86,33 @@ type ItemInput = z.infer<typeof ItemInputSchema>;
 
 function priceToString(v: number | null) {
   return v?.toString() ?? null;
+}
+
+type PurchaseState = { purchased: boolean; purchasedAt: Date | null };
+
+/**
+ * Editing an order replaces its rows, so read the purchase state first and
+ * carry it over by item id. Only rows of this product are looked up: an unknown
+ * id is treated as a new, unpurchased item.
+ */
+async function getPurchaseStates(productId: number) {
+  const rows = await getDb()
+    .select({
+      id: products.id,
+      purchased: products.purchased,
+      purchasedAt: products.purchasedAt,
+    })
+    .from(products)
+    .where(or(eq(products.id, productId), eq(products.parentId, productId)));
+  const byId = new Map(rows.map((r) => [r.id, r]));
+
+  return (item: ItemInput): PurchaseState => {
+    const row = item.id === undefined ? undefined : byId.get(item.id);
+    return {
+      purchased: row?.purchased ?? false,
+      purchasedAt: row?.purchasedAt ?? null,
+    };
+  };
 }
 
 async function insertParentAndChildren({
@@ -234,6 +263,8 @@ export async function updateProduct(input: unknown) {
     storeName: parsed.storeName ?? null,
   });
 
+  const purchaseStateOf = await getPurchaseStates(parsed.id);
+
   // Split: existing record (single or order) → N independent standalones,
   // each carrying the shared fields. The current record is deleted (cascade
   // takes children with it) and N fresh rows are inserted.
@@ -261,6 +292,7 @@ export async function updateProduct(input: unknown) {
         destination: parsed.destination,
         priority: parsed.priority,
         forWhom: it.forWhom ?? parsed.forWhom ?? null,
+        ...purchaseStateOf(it),
       }))
     );
     revalidatePath("/");
@@ -288,6 +320,7 @@ export async function updateProduct(input: unknown) {
         destination: parsed.destination,
         priority: parsed.priority,
         forWhom: it.forWhom ?? parsed.forWhom ?? null,
+        ...purchaseStateOf(it),
         updatedAt: new Date(),
       })
       .where(eq(products.id, parsed.id))
@@ -333,6 +366,7 @@ export async function updateProduct(input: unknown) {
       forWhom: it.forWhom ?? parsed.forWhom ?? null,
       destination: parsed.destination,
       priority: parsed.priority,
+      ...purchaseStateOf(it),
     }))
   );
 

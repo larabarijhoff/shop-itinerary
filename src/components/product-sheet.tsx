@@ -39,6 +39,7 @@ interface Store {
 }
 
 type ItemField = {
+  id?: number; // set only for items already saved in the DB
   name: string;
   priceUsd: string;
   categoryId: string;
@@ -84,6 +85,7 @@ function formFromProduct(product: ProductWithRelations): FormState {
   const isOrder = product.children && product.children.length > 0;
   const items: ItemField[] = isOrder
     ? product.children!.map((c) => ({
+        id: c.id,
         name: c.name,
         priceUsd: c.priceUsd ?? "",
         categoryId: c.category?.id.toString() ?? "",
@@ -91,6 +93,7 @@ function formFromProduct(product: ProductWithRelations): FormState {
       }))
     : [
         {
+          id: product.id,
           name: product.name,
           priceUsd: product.priceUsd ?? "",
           categoryId: product.category?.id.toString() ?? "",
@@ -276,6 +279,7 @@ function ProductFormBody({
         const ai0 = aiItems[0] ?? { ...emptyItem };
         nextItems = [
           {
+            id: prev0.id,
             name: prev0.name || ai0.name,
             priceUsd: prev0.priceUsd || ai0.priceUsd,
             categoryId: prev0.categoryId || ai0.categoryId,
@@ -319,6 +323,7 @@ function ProductFormBody({
     startTransition(async () => {
       try {
         const items = validItems.map((it) => ({
+          id: it.id,
           name: it.name.trim(),
           priceUsd: it.priceUsd === "" ? null : it.priceUsd,
           notes: it.notes || null,
